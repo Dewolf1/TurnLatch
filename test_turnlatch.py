@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 import models
-from turnlatch import Assistant, IST
+from turnlatch import Assistant, IST, next_time
 
 
 class Tests(unittest.TestCase):
@@ -274,3 +274,66 @@ class Tests(unittest.TestCase):
         self.done()
         self.assertEqual(sum("Scheduled" in s for s in self.log), 1)
         self.assertIn("07:00 PM", self.log[-1])
+
+    def test_next_time_noon_midnight_and_rollover(self):
+        cases = [
+            # (label, frozen now, (hour, minute, suffix), expected)
+            (
+                "12 PM is noon later today",
+                datetime(2026, 6, 15, 9, 15, 30, tzinfo=IST),
+                ("12", None, "pm"),
+                datetime(2026, 6, 15, 12, 0, tzinfo=IST),
+            ),
+            (
+                "12 PM with minutes later today",
+                datetime(2026, 6, 15, 9, 15, 30, tzinfo=IST),
+                ("12", "45", "PM"),
+                datetime(2026, 6, 15, 12, 45, tzinfo=IST),
+            ),
+            (
+                "12 AM is midnight and rolls to next day when earlier",
+                datetime(2026, 6, 15, 9, 15, 30, tzinfo=IST),
+                ("12", None, "am"),
+                datetime(2026, 6, 16, 0, 0, tzinfo=IST),
+            ),
+            (
+                "12 AM with minutes rolls to next day when earlier",
+                datetime(2026, 6, 15, 9, 15, 30, tzinfo=IST),
+                ("12", "30", "AM"),
+                datetime(2026, 6, 16, 0, 30, tzinfo=IST),
+            ),
+            (
+                "exact match rolls forward one day",
+                datetime(2026, 6, 15, 12, 0, 0, tzinfo=IST),
+                ("12", "00", "pm"),
+                datetime(2026, 6, 16, 12, 0, tzinfo=IST),
+            ),
+            (
+                "earlier time rolls forward across month boundary",
+                datetime(2026, 1, 31, 23, 30, 0, tzinfo=IST),
+                ("11", "15", "pm"),
+                datetime(2026, 2, 1, 23, 15, tzinfo=IST),
+            ),
+            (
+                "exact match rolls forward across month boundary",
+                datetime(2026, 1, 31, 23, 30, 0, tzinfo=IST),
+                ("11", "30", "pm"),
+                datetime(2026, 2, 1, 23, 30, tzinfo=IST),
+            ),
+            (
+                "12 AM rolls forward across month boundary",
+                datetime(2026, 1, 31, 23, 30, 0, tzinfo=IST),
+                ("12", "00", "am"),
+                datetime(2026, 2, 1, 0, 0, tzinfo=IST),
+            ),
+        ]
+        for label, now, args, expected in cases:
+            with self.subTest(label=label), patch("turnlatch.datetime") as mock_dt:
+                mock_dt.now.return_value = now
+                due = next_time(*args)
+                mock_dt.now.assert_called_once_with(IST)
+                self.assertEqual(due, expected)
+                self.assertEqual(due.tzinfo, IST)
+                self.assertEqual(due.minute, expected.minute)
+                self.assertEqual(due.second, 0)
+                self.assertEqual(due.microsecond, 0)
